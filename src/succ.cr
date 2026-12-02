@@ -1,3 +1,11 @@
+class ::Godot::InputEvent
+  # Eagerly initialize `RefCounted` state on raw ClassDB-constructed `InputEvent` instances so
+  # stack-temporary `Ref<InputEvent>` wrappers inside `InputEvent#is_action_pressed` never `memdelete` them.
+  def _needs_eager_ref_init? : Bool
+    true
+  end
+end
+
 # SUCC - Source Engine Unofficial Character Controller (Crystal Port for Lapis)
 #
 # Full-featured 3D character controller implementing Quake/Source engine movement
@@ -152,10 +160,14 @@ node SUCC < CharacterBody3D do
   property is_crouched : Bool = false
   property is_sitting : Bool = false
   property loading_blocked : Bool = false
+  property mouse_look_suppressed : Bool = false
+  property movement_suppressed : Bool = false
   property pre_sit_transform : Transform3D = Transform3D::IDENTITY
   property active_chair : Godot::Node3D? = nil
   property focused_interactable : Godot::Node? = nil
   property movement_state : MovementState = MovementState::IDLE
+  property virtual_move_vector : Vector2 = Vector2.zero
+  property virtual_look_vector : Vector2 = Vector2.zero
 
   @_teleport_queued : Bool = false
   @_teleport_from : Godot::Node3D? = nil
@@ -252,7 +264,11 @@ node SUCC < CharacterBody3D do
     end
 
     set_camera_mode(@camera_mode)
-    Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeCaptured
+    {% if flag?(:android) %}
+      Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeVisible
+    {% else %}
+      Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeCaptured
+    {% end %}
 
     self.floor_constant_speed = false
     self.floor_stop_on_slope = true
@@ -304,6 +320,12 @@ node SUCC < CharacterBody3D do
       rig.update_bob(horiz_speed, @floor_type == FloorType::GROUND, cfg, dt)
       rig.update_tilt(vel, global_transform.basis * Vector3::RIGHT, cfg, dt)
       rig.update_portal_reorient(cfg, dt)
+
+      if is_mouse_look_enabled && !@pointer.null?
+        stick_look = SUCCCamera.read_right_stick(rig.controller_deadzone)
+        look_vec = @virtual_look_vector.length_squared > stick_look.length_squared ? @virtual_look_vector : stick_look
+        rig.step_controller_look(look_vec, dt) if look_vec.length_squared > 1e-6_f32
+      end
     end
   end
 
@@ -431,11 +453,11 @@ node SUCC < CharacterBody3D do
   end
 
   def is_movement_enabled : Bool
-    @game_state == GameState::PLAYING && !@is_sitting && !@loading_blocked
+    @game_state == GameState::PLAYING && !@is_sitting && !@loading_blocked && !@movement_suppressed
   end
 
   def is_mouse_look_enabled : Bool
-    @game_state == GameState::PLAYING && !@loading_blocked
+    @game_state == GameState::PLAYING && !@loading_blocked && !@mouse_look_suppressed
   end
 
   def set_game_state(new_state : GameState) : Void
@@ -446,7 +468,11 @@ node SUCC < CharacterBody3D do
     if !@pointer.null?
       case @game_state
       when GameState::PLAYING
-        Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeCaptured
+        {% if flag?(:android) %}
+          Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeVisible
+        {% else %}
+          Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeCaptured
+        {% end %}
       when GameState::PAUSED, GameState::MENU
         Godot::Input.mouse_mode = Godot::Input::MouseMode::MouseModeVisible
       when GameState::CUTSCENE, GameState::DEAD
@@ -614,6 +640,10 @@ node SUCC < CharacterBody3D do
       y = (_action_pressed("move_backward") ? 1.0_f32 : 0.0_f32) - (_action_pressed("move_forward") ? 1.0_f32 : 0.0_f32)
       raw = Vector2.new(x, y)
       raw = raw.normalized if raw.length > 1.0_f32
+    end
+
+    if @virtual_move_vector.length_squared > raw.length_squared
+      raw = @virtual_move_vector.length > 1.0_f32 ? @virtual_move_vector.normalized : @virtual_move_vector
     end
 
     dir = global_transform.basis * Vector3.new(raw.x, 0.0_f32, raw.y)

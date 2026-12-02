@@ -1,5 +1,11 @@
 # Godot engine artifacts
 .godot/
+godot.exe
+godot
+godot.zip
+addons/*/rsrc/
+**/.bind_manifest.json
+**/.lapis_build_*.json
 bin/*
 !bin/.gitkeep
 !bin/.gdignore

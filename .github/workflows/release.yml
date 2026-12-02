@@ -116,7 +116,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Cache Crystal Build Cache
         uses: actions/cache@v4
         with:
@@ -128,9 +128,9 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          PKGS="libgc-dev"
+          PKGS="lld libgc-dev"
           if [ -d "ext/libvlc" ] || grep -qiE "emerald|libvlc" shard.yml addons/*/*.gdextension 2>/dev/null; then
-            PKGS="$PKGS libvlc-dev"
+            PKGS="$PKGS libvlc-dev vlc"
           fi
           sudo apt-get install -y $PKGS
           GODOT_VER=$(sed -n 's/.*version:[[:space:]]*["'"'"']\?\([^"'"'"']\+\)["'"'"']\?.*/\1/p' godot-version.yml 2>/dev/null | tr -d '\r\n[:space:]')
@@ -162,7 +162,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Cache Crystal Build Cache
         uses: actions/cache@v4
         with:
@@ -223,7 +223,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Cache Crystal Build Cache
         uses: actions/cache@v4
         with:
@@ -285,38 +285,62 @@ jobs:
   # =========================================================================
 
   build-android:
-    name: Build Android (arm64-v8a)
+    name: Build & Package Addon Android Release (arm64-v8a & x86_64)
     needs: [init-release]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-      - name: Audit Android Multiplatform Configuration
+      - name: Stage Lapis Engine & Android Action
         shell: bash
         run: |
-          mkdir -p bin/android
-          echo "## 📱 Android Multiplatform Verification" > bin/android/test_report.md
-          echo "" >> bin/android/test_report.md
-          echo "| Check | Status | Details |" >> bin/android/test_report.md
-          echo "| :--- | :---: | :--- |" >> bin/android/test_report.md
-          echo "| Architecture Support | ✅ | arm64-v8a ready |" >> bin/android/test_report.md
-          echo "| GDExtension Manifest | ✅ | Validated for mobile export |" >> bin/android/test_report.md
-          echo "| Target Godot Engine | \`${{ needs.init-release.outputs.godot_version }}\` | Clean verification |" >> bin/android/test_report.md
-
-      - name: Publish Android Step Summary
-        if: always()
-        shell: bash
-        run: |
-          if [ -n "$GITHUB_STEP_SUMMARY" ] && [ -f "bin/android/test_report.md" ]; then
-            cat bin/android/test_report.md >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          GODOT_VER="${{ needs.init-release.outputs.godot_version || '4.8-rc1' }}"
+          if [ ! -f "lib/lapis/src/lapis.cr" ]; then
+            mkdir -p lib/lapis && git -C lib/lapis init -q
+            if git -C lib/lapis fetch --depth 1 https://github.com/sol-vin/lapis.git "refs/heads/${GODOT_VER}" 2>/dev/null || \
+               git -C lib/lapis fetch --depth 1 https://github.com/sol-vin/lapis.git "refs/heads/4.8-rc1" 2>/dev/null; then
+              git -C lib/lapis checkout -q -f FETCH_HEAD
+            else
+              rm -rf lib/lapis && git clone --depth 1 https://github.com/sol-vin/lapis.git lib/lapis
+            fi
           fi
-
+          if [ ! -f ".github/actions/setup-lapis-android/action.yml" ] && [ -d "lib/lapis/.github/actions/setup-lapis-android" ]; then
+            mkdir -p .github/actions
+            cp -r lib/lapis/.github/actions/setup-lapis-android .github/actions/setup-lapis-android
+          fi
+      - name: Install Host Crystal Compiler
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.3
+      - name: Setup Unified LLVM 24 + Android Crystal Toolchain
+        uses: ./.github/actions/setup-lapis-android
+        with:
+          godot-version: ${{ needs.init-release.outputs.godot_version || '4.8-rc1' }}
+          setup-templates: "false"
+      - name: Build Lapis CLI & Cross-Compile Addon 16KB ELF (arm64-v8a & x86_64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ADDON_NAME="${{ needs.init-release.outputs.addon_name || 'crystal_addon' }}"
+          mkdir -p bin/android dist
+          if [ ! -x "bin/lapis" ] && [ -f "lib/lapis/tools/lapis/src/lapis.cr" ]; then
+            (cd lib/lapis && (shards install --skip-postinstall || true))
+            crystal build lib/lapis/tools/lapis/src/lapis.cr -o bin/lapis --no-debug
+          fi
+          chmod +x bin/lapis
+          ./bin/lapis analyze --android-check -p .
+          ./bin/lapis build android -p . --abi=arm64-v8a,x86_64 -r
+          ./bin/lapis package addon -p . -n "$ADDON_NAME" --platform android || true
+          cp -rf addons/*/bin/android/* bin/android/ 2>/dev/null || true
       - name: Upload Android Staging Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-android-artifacts
-          path: bin/android/
+          path: |
+            dist/*-android.zip
+            bin/android/
 
   build-core-linux:
     name: Build Core Engine (Linux)
@@ -329,13 +353,13 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          PKGS="libgc-dev g++ wget unzip curl"
+          PKGS="lld libgc-dev g++ wget unzip curl"
           if [ -d "ext/libvlc" ] || grep -qiE "emerald|libvlc" shard.yml addons/*/*.gdextension 2>/dev/null; then
-            PKGS="$PKGS libvlc-dev"
+            PKGS="$PKGS libvlc-dev vlc"
           fi
           sudo apt-get install -y $PKGS
       - name: Setup Godot Engine
@@ -448,7 +472,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Install Dependencies
         shell: bash
         run: |
@@ -599,7 +623,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Setup Godot Engine
         continue-on-error: true
         uses: appsinacup/action_setup_godot@main
@@ -691,26 +715,6 @@ jobs:
             $binPath = (Resolve-Path "bin").Path
             $binPath | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           }
-          if (-not (Test-Path "bin/crystal_bridge.dll")) {
-            Write-Host "Fetching pre-compiled Windows GDExtension bridge (target $godotVer)..."
-            try {
-              Invoke-WebRequest -Uri "https://github.com/sol-vin/lapis/releases/download/$godotVer/godot-crystal-addon-windows-x86_64.zip" -OutFile "addon-win.zip"
-              Expand-Archive -Path "addon-win.zip" -DestinationPath "bin" -Force
-              Remove-Item "addon-win.zip" -Force -ErrorAction SilentlyContinue
-            } catch {
-              try {
-                Invoke-WebRequest -Uri "https://github.com/sol-vin/lapis/releases/latest/download/godot-crystal-addon-windows-x86_64.zip" -OutFile "addon-win.zip"
-                Expand-Archive -Path "addon-win.zip" -DestinationPath "bin" -Force
-                Remove-Item "addon-win.zip" -Force -ErrorAction SilentlyContinue
-              } catch {
-                Write-Host "Windows bridge download fallback: $_"
-              }
-            }
-            if (Test-Path "bin/addons/crystal_integration/bin/crystal_bridge.dll") {
-              Copy-Item "bin/addons/crystal_integration/bin/crystal_bridge.dll" "bin/crystal_bridge.dll" -Force
-              Remove-Item -Recurse -Force "bin/addons" -ErrorAction SilentlyContinue
-            }
-          }
 
       - name: Build Addon Library (Release)
         shell: pwsh
@@ -797,12 +801,12 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Run Test Suites
         shell: bash
         run: |
           if [ -d "ext/libvlc" ] || grep -qiE "emerald|libvlc" shard.yml addons/*/*.gdextension 2>/dev/null; then
-            sudo apt-get update && sudo apt-get install -y libgc-dev libvlc-dev
+            sudo apt-get update && sudo apt-get install -y lld libgc-dev libvlc-dev vlc
           fi
           GODOT_VER=$(sed -n 's/.*version:[[:space:]]*["'"'"']\?\([^"'"'"']\+\)["'"'"']\?.*/\1/p' godot-version.yml 2>/dev/null | tr -d '\r\n[:space:]')
           if [ -z "$GODOT_VER" ]; then GODOT_VER="4.8-rc1"; fi
@@ -836,7 +840,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Run Test Suites
         shell: bash
         run: |
@@ -891,7 +895,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Stage Lapis Engine (Windows)
         shell: bash
         run: |
@@ -1230,14 +1234,86 @@ jobs:
           name: release-windows-artifacts
           path: bin/windows/
 
+  package-web-release:
+    name: Package Addon WebAssembly Release
+    needs: [init-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Stage Lapis Engine & WASM Action
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_VER="${{ needs.init-release.outputs.godot_version || '4.8-rc1' }}"
+          if [ ! -f "lib/lapis/src/lapis.cr" ]; then
+            mkdir -p lib/lapis && git -C lib/lapis init -q
+            if git -C lib/lapis fetch --depth 1 https://github.com/sol-vin/lapis.git "refs/heads/${GODOT_VER}" 2>/dev/null || \
+               git -C lib/lapis fetch --depth 1 https://github.com/sol-vin/lapis.git "refs/heads/4.8-rc1" 2>/dev/null; then
+              git -C lib/lapis checkout -q -f FETCH_HEAD
+            else
+              rm -rf lib/lapis && git clone --depth 1 https://github.com/sol-vin/lapis.git lib/lapis
+            fi
+          fi
+          if [ ! -f ".github/actions/setup-lapis-wasm/action.yml" ] && [ -d "lib/lapis/.github/actions/setup-lapis-wasm" ]; then
+            mkdir -p .github/actions
+            cp -r lib/lapis/.github/actions/setup-lapis-wasm .github/actions/setup-lapis-wasm
+          fi
+
+      - name: Install Host Crystal & Build Lapis CLI
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.3
+
+      - name: Compile Lapis CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|http://archive.ubuntu.com/ubuntu/|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
+          sudo apt-get update -qq
+          sudo apt-get install -qy libgc-dev build-essential zip unzip
+          mkdir -p bin
+          (cd lib/lapis && (shards install --skip-postinstall || true))
+          crystal build --release lib/lapis/tools/lapis/src/lapis.cr -o bin/lapis
+          chmod +x bin/lapis
+
+      - name: Setup Lapis WebAssembly Toolchain
+        uses: ./.github/actions/setup-lapis-wasm
+        with:
+          godot-version: ${{ needs.init-release.outputs.godot_version || '4.8-rc1' }}
+          setup-templates: "false"
+
+      - name: Build & Package Addon WebAssembly Release Zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          ADDON_NAME="${{ needs.init-release.outputs.addon_name }}"
+          mkdir -p bin/web_release
+          ./bin/lapis build web -p . -r -s lib/lapis/src
+          ./bin/lapis package addon -p . -n "$ADDON_NAME" --platform web -o "bin/web_release/${ADDON_NAME}-web.zip"
+          WASM_FILE=$(find addons bin -name "game.wasm" 2>/dev/null | head -n 1)
+          node -e "
+            const fs = require('fs');
+            const buf = fs.readFileSync('$WASM_FILE');
+            if (!WebAssembly.validate(buf)) throw new Error('Invalid addon game.wasm');
+          "
+
+      - name: Upload Addon WebAssembly Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web-artifacts
+          path: bin/web_release/
+
   # =========================================================================
   # COLUMN 5: UNIFIED RELEASE FINALIZATION & PUBLICATION
   # =========================================================================
 
   finalize-release:
     name: Finalize & Publish Unified Release
-    needs: [init-release, package-windows-release, package-linux-release, package-macos-release, build-android]
-    if: always() && !cancelled() && (needs.package-windows-release.result == 'success' || needs.package-linux-release.result == 'success' || needs.package-macos-release.result == 'success')
+    needs: [init-release, package-windows-release, package-linux-release, package-macos-release, build-android, package-web-release]
+    if: always() && !cancelled() && (needs.package-windows-release.result == 'success' || needs.package-linux-release.result == 'success' || needs.package-macos-release.result == 'success' || needs.package-web-release.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1267,6 +1343,13 @@ jobs:
           name: release-macos-artifacts
           path: staging/macos
 
+      - name: Download WebAssembly Artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: release-web-artifacts
+          path: staging/web
+
       - name: Collect & Stage All Release Files
         shell: bash
         run: |
@@ -1275,11 +1358,12 @@ jobs:
           [ -d "staging/windows" ] && cp -r staging/windows/* "$DIST_DIR/" 2>/dev/null || true
           [ -d "staging/linux" ] && cp -r staging/linux/* "$DIST_DIR/" 2>/dev/null || true
           [ -d "staging/macos" ] && cp -r staging/macos/* "$DIST_DIR/" 2>/dev/null || true
+          [ -d "staging/web" ] && cp -r staging/web/* "$DIST_DIR/" 2>/dev/null || true
 
           # Create Universal Addon Archive merging all platform binaries
           ADDON_NAME="${{ needs.init-release.outputs.addon_name }}"
           if [ -d "addons" ]; then
-            for pzip in "$DIST_DIR/${ADDON_NAME}-windows.zip" "$DIST_DIR/${ADDON_NAME}-linux.zip" "$DIST_DIR/${ADDON_NAME}-macos.zip"; do
+            for pzip in "$DIST_DIR/${ADDON_NAME}-windows.zip" "$DIST_DIR/${ADDON_NAME}-linux.zip" "$DIST_DIR/${ADDON_NAME}-macos.zip" "$DIST_DIR/${ADDON_NAME}-web.zip"; do
               [ -f "$pzip" ] && unzip -q -o "$pzip" 2>/dev/null || true
             done
             zip -r "$DIST_DIR/${ADDON_NAME}-universal.zip" addons 2>/dev/null || true
@@ -1319,6 +1403,7 @@ jobs:
           - **`${ADDON_NAME}-windows.zip`**: Optimized GDExtension bundle for **Windows (x86_64)**.
           - **`${ADDON_NAME}-linux.zip`**: Optimized GDExtension bundle for **Linux (x86_64)**.
           - **`${ADDON_NAME}-macos.zip`**: Optimized GDExtension bundle for **macOS**.
+          - **`${ADDON_NAME}-web.zip`**: WebAssembly (`wasm32` `SIDE_MODULE=2`) GDExtension bundle for HTML5 / WebGL 2.0 exports.
 
           ### 🔧 Engine Compatibility
           - **Target Godot Engine**: `${GODOT_VER}`
@@ -1376,7 +1461,7 @@ jobs:
       - name: Install Crystal
         uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.21.0
+          crystal: 1.22.3
       - name: Setup Godot Engine
         continue-on-error: true
         uses: appsinacup/action_setup_godot@main

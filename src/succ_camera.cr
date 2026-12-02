@@ -7,12 +7,27 @@
 # Original GDScript implementation by Mark Arneman (bearlikelion) & Nerdiful:
 # https://github.com/bearlikelion/SUCC
 node SUCCCamera < SpringArm3D do
+  CONTROLLER_BASE_YAW_DEG_PER_SEC   = 75.0_f32
+  CONTROLLER_BASE_PITCH_DEG_PER_SEC = 55.0_f32
+
   # Emitted when camera mode changes (0 = FIRST_PERSON, 1 = THIRD_PERSON)
   signal mode_changed(mode : Int64)
 
   # Invert vertical mouse look
   @[Export]
   property invert_mouse_y : Bool = false
+
+  # Controller / virtual right-stick look sensitivity multiplier
+  @[Export(range: 0.2_f32..6.0_f32, step: 0.05_f32)]
+  property controller_sensitivity : Float32 = 2.4_f32
+
+  # Invert vertical controller / virtual right-stick look
+  @[Export]
+  property invert_controller_y : Bool = false
+
+  # Radial deadzone for controller right-stick look
+  @[Export(range: 0.02_f32..0.60_f32, step: 0.01_f32)]
+  property controller_deadzone : Float32 = 0.16_f32
 
   # Node rotated horizontally (yaw). Usually the parent SUCC CharacterBody3D.
   @[Export]
@@ -294,6 +309,31 @@ node SUCCCamera < SpringArm3D do
     )
   end
 
+  # Polls connected gamepads (`0..3`) for the maximum radial-deadzoned Right Stick deflection.
+  def self.read_right_stick(deadzone : Float32 = 0.16_f32) : Vector2
+    dz = deadzone.clamp(0.01_f32, 0.90_f32)
+    best = Vector2.zero
+    best_len_sq = 0.0_f32
+    dev = 0_i64
+    while dev < 4_i64
+      rx = Godot::Input.get_joy_axis(dev, Godot::JoyAxis::RightX).to_f32
+      ry = Godot::Input.get_joy_axis(dev, Godot::JoyAxis::RightY).to_f32
+      raw = Vector2.new(rx, ry)
+      len = raw.length
+      if len > dz
+        rescaled = ((len - dz) / (1.0_f32 - dz)).clamp(0.0_f32, 1.0_f32)
+        v = (raw / len) * rescaled
+        lsq = v.length_squared
+        if lsq > best_len_sq
+          best = v
+          best_len_sq = lsq
+        end
+      end
+      dev += 1_i64
+    end
+    best
+  end
+
   def handle_input(event : Godot::InputEvent, sensitivity : Float32, deg_per_unit : Float32) : Void
     if motion = event.as_a?(Godot::InputEventMouseMotion)
       if Godot::Input.mouse_mode == Godot::Input::MouseMode::MouseModeCaptured
@@ -308,7 +348,33 @@ node SUCCCamera < SpringArm3D do
     yaw_delta = -relative.x * rad_per_dot
     pitch_sign = @invert_mouse_y ? 1.0_f32 : -1.0_f32
     pitch_delta = relative.y * rad_per_dot * pitch_sign
+    apply_look_delta_rad(yaw_delta, pitch_delta)
+  end
 
+  # Advances first-person camera look from a deadzone-scaled Right Stick or virtual touch vector (`-1..1` per axis).
+  def step_controller_look(stick : Vector2, dt : Float32) : Void
+    return if dt <= 0.0_f32
+    mag = stick.length
+    return if mag <= 1e-5_f32
+
+    clamped_mag = mag.clamp(0.0_f32, 1.0_f32)
+    curved_mag = clamped_mag * (0.35_f32 + 0.65_f32 * clamped_mag)
+    curved = (stick / mag) * curved_mag
+
+    sens = @controller_sensitivity.clamp(0.1_f32, 12.0_f32)
+    yaw_deg = -curved.x * (sens * CONTROLLER_BASE_YAW_DEG_PER_SEC) * dt
+    pitch_sign = @invert_controller_y ? 1.0_f32 : -1.0_f32
+    pitch_deg = curved.y * (sens * CONTROLLER_BASE_PITCH_DEG_PER_SEC) * dt * pitch_sign
+    apply_look_delta_deg(yaw_deg, pitch_deg)
+  end
+
+  def apply_look_delta_deg(yaw_deg : Float32, pitch_deg : Float32) : Void
+    deg_to_rad = Math::PI.to_f32 / 180.0_f32
+    apply_look_delta_rad(yaw_deg * deg_to_rad, pitch_deg * deg_to_rad)
+  end
+
+  def apply_look_delta_rad(yaw_delta : Float32, pitch_delta : Float32) : Void
+    deg_to_rad = Math::PI.to_f32 / 180.0_f32
     rot = rotation
     min_pitch = @yaw_constrained ? (@min_pitch_deg * deg_to_rad) : (-89.0_f32 * deg_to_rad)
     max_pitch = @yaw_constrained ? (@max_pitch_deg * deg_to_rad) : (89.0_f32 * deg_to_rad)

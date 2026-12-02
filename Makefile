@@ -149,3 +149,17 @@ help:
 	@echo   make clean          Remove built binaries and distribution zips
 	@echo ===================================================================
 
+# --- Lapis WebAssembly & Android Targets ---
+.PHONY: web wasm build-web package_web package-web
+web wasm build-web:
+	@$(LAPIS) build web -p . $(if $(filter 1,$(RELEASE)),-r,) $(if $(filter 1,$(FORCE)),-F,) $(if $(filter 1,$(THREADS)),--threads,)
+
+package_web package-web: web
+	@$(LAPIS) package addon -p . -n succ_cr --platform web $(if $(TARGET_DIR),-t "$(TARGET_DIR)",)
+
+.PHONY: android build-android package_android package-android
+android build-android:
+	@$(LAPIS) build android -p . --abi="$(or $(ABI),arm64-v8a,x86_64)" $(if $(filter 0,$(RELEASE)),,-r) $(if $(filter 1,$(FORCE)),-F,)
+
+package_android package-android: android
+	@$(LAPIS) package addon -p . -n succ_cr --platform android $(if $(TARGET_DIR),-t "$(TARGET_DIR)",)
