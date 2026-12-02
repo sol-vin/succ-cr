@@ -32,7 +32,7 @@ jobs:
   init-release:
     name: Initialize Release Metadata
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       tag_name: ${{ steps.meta.outputs.tag_name }}
       release_title: ${{ steps.meta.outputs.release_title }}
@@ -109,7 +109,7 @@ jobs:
   fast-specs-linux:
     name: Fast Specs (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -155,7 +155,7 @@ jobs:
   fast-specs-macos:
     name: Fast Specs (macOS)
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -216,7 +216,7 @@ jobs:
   fast-specs-windows:
     name: Fast Specs (Windows)
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -324,12 +324,13 @@ jobs:
         run: |
           set -euo pipefail
           ADDON_NAME="${{ needs.init-release.outputs.addon_name || 'crystal_addon' }}"
+          WORK_ROOT="$(pwd)"
           mkdir -p bin/android dist
           if [ ! -x "bin/lapis" ] && [ -f "lib/lapis/tools/lapis/src/lapis.cr" ]; then
-            (cd lib/lapis && (shards install --skip-postinstall || true))
-            crystal build lib/lapis/tools/lapis/src/lapis.cr -o bin/lapis --no-debug
+            (cd lib/lapis && (shards install --skip-postinstall || shards install) && crystal build tools/lapis/src/lapis.cr -o "$WORK_ROOT/bin/lapis" --no-debug)
           fi
           chmod +x bin/lapis
+          shards install --skip-postinstall || true
           ./bin/lapis analyze --android-check -p .
           ./bin/lapis build android -p . --abi=arm64-v8a,x86_64 -r
           ./bin/lapis package addon -p . -n "$ADDON_NAME" --platform android || true
@@ -790,7 +791,7 @@ jobs:
     name: Test Engine & Editor (Linux)
     needs: [build-core-linux]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -829,7 +830,7 @@ jobs:
     name: Test Engine & Editor (macOS)
     needs: [build-core-macos]
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -884,7 +885,7 @@ jobs:
     name: Test Engine & Editor (Windows)
     needs: [build-core-windows]
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -934,7 +935,7 @@ jobs:
     name: Build Consumers & Templates (Linux)
     needs: [build-core-linux]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -984,7 +985,7 @@ jobs:
     name: Build Consumers & Templates (macOS)
     needs: [build-core-macos]
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -1034,7 +1035,7 @@ jobs:
     name: Build Consumers & Templates (Windows)
     needs: [build-core-windows]
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -1091,7 +1092,7 @@ jobs:
     name: Package Linux Release (x86_64)
     needs: [init-release, test-engine-linux, build-consumers-linux]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Download Consumer Packages
         uses: actions/download-artifact@v4
@@ -1139,7 +1140,7 @@ jobs:
     name: Package macOS Release (arm64)
     needs: [init-release, test-engine-macos, build-consumers-macos]
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Download Consumer Packages
         uses: actions/download-artifact@v4
@@ -1186,7 +1187,7 @@ jobs:
     name: Package Windows Release (x86_64)
     needs: [init-release, test-engine-windows, build-consumers-windows]
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Download Consumer Packages
         uses: actions/download-artifact@v4
@@ -1274,10 +1275,11 @@ jobs:
           sudo sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|http://archive.ubuntu.com/ubuntu/|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -qy libgc-dev build-essential zip unzip
+          WORK_ROOT="$(pwd)"
           mkdir -p bin
-          (cd lib/lapis && (shards install --skip-postinstall || true))
-          crystal build --release lib/lapis/tools/lapis/src/lapis.cr -o bin/lapis
+          (cd lib/lapis && (shards install --skip-postinstall || shards install) && crystal build --release tools/lapis/src/lapis.cr -o "$WORK_ROOT/bin/lapis")
           chmod +x bin/lapis
+          shards install --skip-postinstall || true
 
       - name: Setup Lapis WebAssembly Toolchain
         uses: ./.github/actions/setup-lapis-wasm

@@ -10,7 +10,7 @@ shards:
 
   cradare2:
     git: https://github.com/sol-vin/cradare2.git
-    version: 0.2.33+git.commit.9f2c13fa2077b146c03a9d37423c595084f635ec
+    version: 0.2.35+git.commit.33940f560816785210944f3a6061c971e897cd5f
 
   jasper:
     git: https://github.com/sol-vin/jasper.git
@@ -18,7 +18,7 @@ shards:
 
   lapis:
     git: https://github.com/sol-vin/lapis.git
-    version: 0.6.31+git.commit.3b444c9779c89e1abbea9a30a982a9d7d4438380
+    version: 0.6.33+git.commit.b1ae918273b98bcac2e3d62c941e5b31c71a49f3
 
   opal:
     git: https://github.com/sol-vin/opal.git
