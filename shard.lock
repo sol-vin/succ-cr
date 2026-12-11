@@ -18,7 +18,7 @@ shards:
 
   lapis:
     git: https://github.com/sol-vin/lapis.git
-    version: 0.6.50+git.commit.acea7b015ff93b12f233ca21e494fcabdfbe16d4
+    version: 0.7.4+git.commit.a311a2c8b708fb51557ae360f9fdd90a06f177e0
 
   opal:
     git: https://github.com/sol-vin/opal.git

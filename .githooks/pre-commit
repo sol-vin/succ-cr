@@ -1,6 +1,6 @@
 #!/bin/sh
 # =============================================================================
-# Godot Crystal Template Addon - Git Pre-Commit Hook (Managed by Carbon)
+# Godot Crystal Template - Git Pre-Commit Hook (Managed by Carbon)
 # =============================================================================
 
 # Skip if explicitly bypassed
