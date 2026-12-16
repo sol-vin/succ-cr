@@ -1,11 +1,3 @@
-class ::Godot::InputEvent
-  # Eagerly initialize `RefCounted` state on raw ClassDB-constructed `InputEvent` instances so
-  # stack-temporary `Ref<InputEvent>` wrappers inside `InputEvent#is_action_pressed` never `memdelete` them.
-  def _needs_eager_ref_init? : Bool
-    true
-  end
-end
-
 # SUCC - Source Engine Unofficial Character Controller (Crystal Port for Lapis)
 #
 # Full-featured 3D character controller implementing Quake/Source engine movement
@@ -133,6 +125,10 @@ node SUCC < CharacterBody3D do
   @[Export(range: 0.5_f32..15.0_f32, step: 0.25_f32)]
   property interact_distance : Float32 = 3.0_f32
 
+  # Physics collision mask applied to the interaction raycast.
+  @[Export]
+  property interact_collision_mask : UInt32 = 0xFFFFFFFF_u32
+
   # Dictionary mapping internal action keys to Godot InputMap action names.
   property input_actions : Hash(String, String) = {
     "move_forward"  => "forward",
@@ -193,8 +189,11 @@ node SUCC < CharacterBody3D do
   @_down_collision : Godot::KinematicCollision3D? = nil
   @_ray_query : Godot::PhysicsRayQueryParameters3D? = nil
   @_ray_result : Godot::PhysicsIntersectRayResult3D? = nil
-  @_shape_query : Godot::PhysicsShapeQueryParameters3D? = nil
-  @_shape_result : Godot::PhysicsIntersectShapeResult3D? = nil
+  @_hull_box_shape : Godot::BoxShape3D? = nil
+  @_hull_cylinder_shape : Godot::CylinderShape3D? = nil
+  @_applied_hull_width : Float32 = -1.0_f32
+  @_applied_hull_height : Float32 = -1.0_f32
+  @_applied_use_cylinders : Bool = false
 
   # Custom setter for config: rebuilds collider shapes when swapped at runtime
   def config=(val : SUCCConfig?) : SUCCConfig?
@@ -284,8 +283,6 @@ node SUCC < CharacterBody3D do
     @_down_collision = Godot::KinematicCollision3D.create
     @_ray_query = Godot.create(Godot::PhysicsRayQueryParameters3D)
     @_ray_result = Godot::PhysicsIntersectRayResult3D.create
-    @_shape_query = Godot::PhysicsShapeQueryParameters3D.create
-    @_shape_result = Godot::PhysicsIntersectShapeResult3D.create
   end
 
   def _process(delta : Float64) : Void
@@ -295,7 +292,8 @@ node SUCC < CharacterBody3D do
     # Advance crouch view transition if active
     if @_crouch_tween_active
       @_crouch_tween_elapsed += dt
-      t = (@_crouch_tween_elapsed / @_crouch_tween_duration).clamp(0.0_f32, 1.0_f32)
+      dur = Math.max(@_crouch_tween_duration, 0.001_f32)
+      t = (@_crouch_tween_elapsed / dur).clamp(0.0_f32, 1.0_f32)
       # Cubic ease-out: 1 - (1 - t)^3
       inv = 1.0_f32 - t
       ease_t = 1.0_f32 - (inv * inv * inv)
@@ -543,44 +541,69 @@ node SUCC < CharacterBody3D do
     stand_col.name = "StandingCollider"
     add_child(stand_col, false, Godot::Node::InternalMode::InternalModeDisabled)
     @standing_collider = stand_col
-
-    crouch_col = Godot::CollisionShape3D.create
-    crouch_col.name = "CrouchingCollider"
-    crouch_col.disabled = true
-    add_child(crouch_col, false, Godot::Node::InternalMode::InternalModeDisabled)
-    @crouching_collider = crouch_col
+    @crouching_collider = stand_col
+    @_hull_box_shape = nil
+    @_hull_cylinder_shape = nil
+    @_applied_hull_width = -1.0_f32
+    @_applied_hull_height = -1.0_f32
 
     _rebuild_shapes
   end
 
   def _rebuild_shapes : Void
-    stand_col = @standing_collider
-    crouch_col = @crouching_collider
-    return unless stand_col && crouch_col
+    @_applied_hull_width = -1.0_f32
+    @_applied_hull_height = -1.0_f32
     cfg = active_config
+    target_h = @is_crouched ? cfg.crouch_height : cfg.stand_height
+    _apply_hull_dimensions!(target_h)
+  end
 
-    if @use_cylinders
-      stand_shape = Godot::CylinderShape3D.create
-      stand_shape.radius = (cfg.width / 2.0_f32).to_f64
-      stand_shape.height = cfg.stand_height.to_f64
-      stand_col.shape = stand_shape
+  # Resizes and recenters a single persistent hull shape in-place without ever disabling
+  # shape owners (which would momentarily commit a 0-shape JoltEmptyShape) or enabling two
+  # overlapping shapes simultaneously (which would construct a JoltStaticCompoundShape).
+  def _apply_hull_dimensions!(target_height : Float32) : Void
+    stand_col = @standing_collider
+    return unless stand_col && !stand_col.pointer.null?
+    cfg = active_config
+    w = Math.max(cfg.width, 0.12_f32)
+    h = Math.max(target_height, 0.12_f32)
 
-      crouch_shape = Godot::CylinderShape3D.create
-      crouch_shape.radius = (cfg.width / 2.0_f32).to_f64
-      crouch_shape.height = cfg.crouch_height.to_f64
-      crouch_col.shape = crouch_shape
-    else
-      stand_shape = Godot::BoxShape3D.create
-      stand_shape.size = Vector3.new(cfg.width, cfg.stand_height, cfg.width)
-      stand_col.shape = stand_shape
-
-      crouch_shape = Godot::BoxShape3D.create
-      crouch_shape.size = Vector3.new(cfg.width, cfg.crouch_height, cfg.width)
-      crouch_col.shape = crouch_shape
+    if @_applied_use_cylinders == @use_cylinders &&
+       (w - @_applied_hull_width).abs < 0.0001_f32 &&
+       (h - @_applied_hull_height).abs < 0.0001_f32 &&
+       ((@use_cylinders && !@_hull_cylinder_shape.nil?) || (!@use_cylinders && !@_hull_box_shape.nil?))
+      return
     end
 
-    stand_col.position = Vector3.new(0.0_f32, cfg.stand_height / 2.0_f32, 0.0_f32)
-    crouch_col.position = Vector3.new(0.0_f32, cfg.crouch_height / 2.0_f32, 0.0_f32)
+    if @use_cylinders
+      cyl = @_hull_cylinder_shape
+      needs_attach = cyl.nil? || cyl.not_nil!.pointer.null? || @_applied_use_cylinders != true
+      if needs_attach
+        cyl = Godot::CylinderShape3D.create
+        @_hull_cylinder_shape = cyl
+        @_hull_box_shape = nil
+      end
+      c = cyl.not_nil!
+      c.radius = (w * 0.5_f32).to_f64
+      c.height = h.to_f64
+      stand_col.shape = c if needs_attach
+    else
+      box = @_hull_box_shape
+      needs_attach = box.nil? || box.not_nil!.pointer.null? || @_applied_use_cylinders != false
+      if needs_attach
+        box = Godot::BoxShape3D.create
+        @_hull_box_shape = box
+        @_hull_cylinder_shape = nil
+      end
+      b = box.not_nil!
+      b.size = Vector3.new(w, h, w)
+      stand_col.shape = b if needs_attach
+    end
+
+    stand_col.position = Vector3.new(0.0_f32, h * 0.5_f32, 0.0_f32)
+    @_applied_hull_width = w
+    @_applied_hull_height = h
+    @_applied_use_cylinders = @use_cylinders
   end
 
   # ===========================================================================
@@ -723,47 +746,26 @@ node SUCC < CharacterBody3D do
   end
 
   def _can_uncrouch : Bool
-    return true if @pointer.null?
-    stand_col = @standing_collider
-    return true unless stand_col && !stand_col.pointer.null?
-    shape = stand_col.shape
-    return true if shape.pointer.null?
-
-    world = get_world_3d
-    return true if world.pointer.null?
-    space_state = world.direct_space_state
-    return true if space_state.pointer.null?
-
+    return true if @pointer.null? || !is_inside_tree || !@is_crouched
     cfg = active_config
     height_diff = cfg.stand_height - cfg.crouch_height
-    test_pos = global_position + Vector3.new(0.0_f32, cfg.stand_height / 2.0_f32, 0.0_f32)
+    return true if height_diff <= 0.0001_f32
+
     if @floor_type == FloorType::NONE
-      test_pos = test_pos - Vector3.new(0.0_f32, height_diff, 0.0_f32)
+      down_col = @_down_collision || Godot::KinematicCollision3D.create
+      !test_move(global_transform, Vector3.new(0.0_f32, -height_diff, 0.0_f32), down_col, 0.001_f64, false)
+    else
+      up_col = @_up_collision || Godot::KinematicCollision3D.create
+      !test_move(global_transform, Vector3.new(0.0_f32, height_diff, 0.0_f32), up_col, 0.001_f64, false)
     end
-
-    query = @_shape_query || Godot::PhysicsShapeQueryParameters3D.create
-    result = @_shape_result || Godot::PhysicsIntersectShapeResult3D.create
-    query.shape = shape
-    query.transform = Transform3D.new(global_transform.basis, test_pos)
-    query.collision_mask = collision_mask
-
-    if space_state.intersect_shape_into(query, result)
-      my_rid = get_rid
-      my_id = get_instance_id.to_i64
-      hit_count = result.get_intersection_count
-      i = 0_i64
-      while i < hit_count
-        if result.get_collider_rid(i) != my_rid && result.get_collider_id(i) != my_id
-          return false
-        end
-        i += 1
-      end
-    end
-    true
   end
 
   def _set_crouched(crouching : Bool) : Void
     cfg = active_config
+    if crouching == @is_crouched
+      _apply_hull_dimensions!(crouching ? cfg.crouch_height : cfg.stand_height)
+      return
+    end
     height_diff = cfg.stand_height - cfg.crouch_height
 
     # Source-style air crouch: shift body so head stays in place and feet pull up
@@ -782,12 +784,7 @@ node SUCC < CharacterBody3D do
     end
 
     @is_crouched = crouching
-    if stand_col = @standing_collider
-      stand_col.disabled = crouching
-    end
-    if crouch_col = @crouching_collider
-      crouch_col.disabled = !crouching
-    end
+    _apply_hull_dimensions!(crouching ? cfg.crouch_height : cfg.stand_height)
     _update_crouch_view(crouching)
   end
 
@@ -803,7 +800,7 @@ node SUCC < CharacterBody3D do
       return
     end
 
-    speed = crouching ? cfg.crouch_smoothing_speed : cfg.uncrouch_smoothing_speed
+    speed = Math.max(crouching ? cfg.crouch_smoothing_speed : cfg.uncrouch_smoothing_speed, 0.01_f32)
     @_crouch_tween_duration = (2.0_f32 / speed).clamp(0.05_f32, 0.5_f32)
     @_crouch_tween_elapsed = 0.0_f32
     @_crouch_tween_start_y = rig.base_y
@@ -1322,6 +1319,7 @@ node SUCC < CharacterBody3D do
       parent_node.add_child(ray, false, Godot::Node::InternalMode::InternalModeDisabled)
     end
     ray.enabled = true
+    ray.collision_mask = @interact_collision_mask
     ray.target_position = Vector3.new(0.0_f32, 0.0_f32, -@interact_distance)
     ray.add_exception(self)
     @interact_ray = ray
