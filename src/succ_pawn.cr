@@ -49,21 +49,17 @@ node SUCCPawn < CharacterBody3D do
       self.global_position = global_position.lerp(@synced_position, t)
       rot = rotation
       self.rotation = Vector3.new(rot.x, _lerp_angle(rot.y, @synced_yaw, t), rot.z)
-      if pivot = @camera_pivot
-        if !pivot.pointer.null?
-          p_rot = pivot.rotation
-          pivot.rotation = Vector3.new(_lerp_angle(p_rot.x, @synced_pitch, t), p_rot.y, p_rot.z)
-        end
+      if (pivot = @camera_pivot) && pivot.alive?
+        p_rot = pivot.rotation
+        pivot.rotation = Vector3.new(_lerp_angle(p_rot.x, @synced_pitch, t), p_rot.y, p_rot.z)
       end
     else
       self.global_position = @synced_position
       rot = rotation
       self.rotation = Vector3.new(rot.x, @synced_yaw, rot.z)
-      if pivot = @camera_pivot
-        if !pivot.pointer.null?
-          p_rot = pivot.rotation
-          pivot.rotation = Vector3.new(@synced_pitch, p_rot.y, p_rot.z)
-        end
+      if (pivot = @camera_pivot) && pivot.alive?
+        p_rot = pivot.rotation
+        pivot.rotation = Vector3.new(@synced_pitch, p_rot.y, p_rot.z)
       end
     end
     self.velocity = @synced_velocity

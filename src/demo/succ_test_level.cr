@@ -71,15 +71,8 @@ node SUCCTestLevel < Node3D do
 
     cfg : SUCCConfig? = nil
     path = PRESET_PATHS[index]
-    if !@pointer.null?
-      loaded = Godot.load(path)
-      if loaded && !loaded.pointer.null?
-        if alive = Godot::Bridge.find_alive_instance(loaded.pointer).as?(SUCCConfig)
-          cfg = alive
-        else
-          cfg = SUCCConfig.new(loaded.pointer)
-        end
-      end
+    if alive?
+      cfg = Godot.load(path).try(&.godot_as?(SUCCConfig))
     end
 
     if cfg.nil?
@@ -119,13 +112,13 @@ node SUCCTestLevel < Node3D do
   def _on_jumped : Void
     @_jump_count += 1
     if sfx = @jump_sound
-      sfx.play if !sfx.pointer.null?
+      sfx.play
     end
   end
 
   def _process(delta : Float64) : Void
     char_node = @character
-    return unless char_node && !char_node.pointer.null?
+    return unless char_node && char_node.alive?
 
     vel = char_node.velocity
     horiz = Vector2.new(vel.x, vel.z).length

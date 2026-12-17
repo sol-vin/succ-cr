@@ -199,7 +199,7 @@ node SUCC < CharacterBody3D do
   def config=(val : SUCCConfig?) : SUCCConfig?
     @config = val
     if cfg = @config
-      if !@pointer.null? && is_inside_tree
+      if alive? && is_inside_tree
         _rebuild_shapes
         if rig = @camera_rig
           rig.base_y = @is_crouched ? cfg.crouch_view_offset : cfg.standing_view_offset
@@ -256,10 +256,7 @@ node SUCC < CharacterBody3D do
     end
 
     if !@visual_root_path.empty?
-      node = get_node_or_null(@visual_root_path)
-      if node && !node.pointer.null?
-        @visual_root = node.as_a?(Godot::Node3D)
-      end
+      @visual_root = get_node_or_null(@visual_root_path).try(&.as_a?(Godot::Node3D))
     end
 
     set_camera_mode(@camera_mode)
@@ -319,7 +316,7 @@ node SUCC < CharacterBody3D do
       rig.update_tilt(vel, global_transform.basis * Vector3::RIGHT, cfg, dt)
       rig.update_portal_reorient(cfg, dt)
 
-      if is_mouse_look_enabled && !@pointer.null?
+      if is_mouse_look_enabled && alive?
         stick_look = SUCCCamera.read_right_stick(rig.controller_deadzone)
         look_vec = @virtual_look_vector.length_squared > stick_look.length_squared ? @virtual_look_vector : stick_look
         rig.step_controller_look(look_vec, dt) if look_vec.length_squared > 1e-6_f32
@@ -463,7 +460,7 @@ node SUCC < CharacterBody3D do
     old_state = @game_state
     @game_state = new_state
 
-    if !@pointer.null?
+    if alive?
       case @game_state
       when GameState::PLAYING
         {% if flag?(:android) %}
@@ -487,10 +484,8 @@ node SUCC < CharacterBody3D do
     if rig = @camera_rig
       rig.apply_mode(mode.value, cfg.third_person_distance)
     end
-    if vis = @visual_root
-      if !vis.pointer.null?
-        vis.visible = (mode == CameraMode::THIRD_PERSON)
-      end
+    if (vis = @visual_root) && vis.alive?
+      vis.visible = (mode == CameraMode::THIRD_PERSON)
     end
     camera_mode_changed.emit(mode)
   end
@@ -508,15 +503,12 @@ node SUCC < CharacterBody3D do
   # ===========================================================================
 
   def _find_camera_rig : SUCCCamera?
-    return nil if @pointer.null?
+    return nil unless alive?
     count = get_child_count
     i = 0_i64
     while i < count
-      child = get_child(i)
-      if !child.pointer.null?
-        if rig = child.as_a?(SUCCCamera)
-          return rig
-        end
+      if (child = get_child?(i)) && (rig = child.as_a?(SUCCCamera))
+        return rig
       end
       i += 1
     end
@@ -524,13 +516,12 @@ node SUCC < CharacterBody3D do
   end
 
   def _setup_colliders : Void
-    return if @pointer.null?
+    return unless alive?
     # Remove any user-placed CollisionShape3D children to avoid conflicts
     count = get_child_count
     i = count - 1
     while i >= 0
-      child = get_child(i)
-      if !child.pointer.null? && child.as_a?(Godot::CollisionShape3D)
+      if (child = get_child?(i)) && child.as_a?(Godot::CollisionShape3D)
         remove_child(child)
         child.queue_free
       end
@@ -563,7 +554,7 @@ node SUCC < CharacterBody3D do
   # overlapping shapes simultaneously (which would construct a JoltStaticCompoundShape).
   def _apply_hull_dimensions!(target_height : Float32) : Void
     stand_col = @standing_collider
-    return unless stand_col && !stand_col.pointer.null?
+    return unless stand_col && stand_col.alive?
     cfg = active_config
     w = Math.max(cfg.width, 0.12_f32)
     h = Math.max(target_height, 0.12_f32)
@@ -577,7 +568,7 @@ node SUCC < CharacterBody3D do
 
     if @use_cylinders
       cyl = @_hull_cylinder_shape
-      needs_attach = cyl.nil? || cyl.not_nil!.pointer.null? || @_applied_use_cylinders != true
+      needs_attach = cyl.nil? || !cyl.not_nil!.alive? || @_applied_use_cylinders != true
       if needs_attach
         cyl = Godot::CylinderShape3D.create
         @_hull_cylinder_shape = cyl
@@ -589,7 +580,7 @@ node SUCC < CharacterBody3D do
       stand_col.shape = c if needs_attach
     else
       box = @_hull_box_shape
-      needs_attach = box.nil? || box.not_nil!.pointer.null? || @_applied_use_cylinders != false
+      needs_attach = box.nil? || !box.not_nil!.alive? || @_applied_use_cylinders != false
       if needs_attach
         box = Godot::BoxShape3D.create
         @_hull_box_shape = box
@@ -627,7 +618,7 @@ node SUCC < CharacterBody3D do
   end
 
   def _validate_input_actions : Void
-    return if @pointer.null?
+    return unless alive?
     {"move_forward", "move_backward", "move_left", "move_right"}.each do |key|
       act = _action_name(key)
       if act.empty? || !Godot::InputMap.has_action?(act)
@@ -707,7 +698,7 @@ node SUCC < CharacterBody3D do
     i = 0_i64
     while i < count
       col = get_slide_collision(i)
-      if !col.pointer.null?
+      if col.alive?
         c_count = col.get_collision_count
         j = 0_i64
         while j < c_count
@@ -746,7 +737,7 @@ node SUCC < CharacterBody3D do
   end
 
   def _can_uncrouch : Bool
-    return true if @pointer.null? || !is_inside_tree || !@is_crouched
+    return true if !alive? || !is_inside_tree || !@is_crouched
     cfg = active_config
     height_diff = cfg.stand_height - cfg.crouch_height
     return true if height_diff <= 0.0001_f32
@@ -1037,7 +1028,7 @@ node SUCC < CharacterBody3D do
   end
 
   def _try_step_up(horiz_motion : Vector3, step_h : Float32) : Bool
-    return false if @pointer.null?
+    return false unless alive?
     up_col = @_up_collision || Godot::KinematicCollision3D.create
     fwd_col = @_fwd_collision || Godot::KinematicCollision3D.create
     down_col = @_down_collision || Godot::KinematicCollision3D.create
@@ -1114,22 +1105,18 @@ node SUCC < CharacterBody3D do
     # Verify surface normal is a walkable floor (not a steep ramp)
     has_normal = down_col.get_collision_count > 0
     hit_normal = has_normal ? down_col.get_normal(0_i64) : Vector3::UP
-    world = get_world_3d
-    if !world.pointer.null?
-      space_state = world.direct_space_state
-      if !space_state.pointer.null?
-        ray_origin = step_pos + Vector3.new(0.0_f32, step_h + 0.01_f32, 0.0_f32)
-        ray_end = ray_origin + Vector3.new(0.0_f32, -(step_h + 0.05_f32), 0.0_f32)
-        r_query = @_ray_query || Godot.create(Godot::PhysicsRayQueryParameters3D)
-        r_result = @_ray_result || Godot::PhysicsIntersectRayResult3D.create
-        r_query.from = ray_origin
-        r_query.to = ray_end
-        r_query.collision_mask = collision_mask
-        if space_state.intersect_ray_into(r_query, r_result)
-          if r_result.collider_rid != get_rid && r_result.collider_id != get_instance_id.to_i64
-            hit_normal = r_result.normal
-            has_normal = true
-          end
+    if (world = world_3d?) && (space_state = world.direct_space_state?)
+      ray_origin = step_pos + Vector3.new(0.0_f32, step_h + 0.01_f32, 0.0_f32)
+      ray_end = ray_origin + Vector3.new(0.0_f32, -(step_h + 0.05_f32), 0.0_f32)
+      r_query = @_ray_query || Godot.create(Godot::PhysicsRayQueryParameters3D)
+      r_result = @_ray_result || Godot::PhysicsIntersectRayResult3D.create
+      r_query.from = ray_origin
+      r_query.to = ray_end
+      r_query.collision_mask = collision_mask
+      if space_state.intersect_ray_into(r_query, r_result)
+        if r_result.collider_rid != get_rid && r_result.collider_id != get_instance_id.to_i64
+          hit_normal = r_result.normal
+          has_normal = true
         end
       end
     end
@@ -1150,7 +1137,7 @@ node SUCC < CharacterBody3D do
   end
 
   def _try_air_step(horiz_motion : Vector3, step_h : Float32) : Bool
-    return false if @pointer.null?
+    return false unless alive?
     up_col = @_up_collision || Godot::KinematicCollision3D.create
     fwd_col = @_fwd_collision || Godot::KinematicCollision3D.create
     down_col = @_down_collision || Godot::KinematicCollision3D.create
@@ -1215,7 +1202,7 @@ node SUCC < CharacterBody3D do
   end
 
   def _snap_to_stairs_below : Void
-    return if @pointer.null?
+    return unless alive?
     return if @floor_type != FloorType::NONE || !@_was_on_floor || @_just_jumped
     return if velocity.y > 0.0_f32
 
@@ -1302,7 +1289,7 @@ node SUCC < CharacterBody3D do
   # ===========================================================================
 
   def _setup_interact_ray : Void
-    return if @pointer.null?
+    return unless alive?
     parent_node : Godot::Node3D = self
     if rig = @camera_rig
       if cam = rig.camera || rig._find_camera(rig)
@@ -1327,16 +1314,11 @@ node SUCC < CharacterBody3D do
 
   # Returns the `Godot::Node` currently hit by the player's interaction raycast (or `nil`).
   def get_interact_collider : Godot::Node?
-    return nil if @pointer.null?
-    if ray = @interact_ray
-      if !ray.pointer.null?
-        ray.target_position = Vector3.new(0.0_f32, 0.0_f32, -@interact_distance)
-        if ray.is_colliding
-          col_obj = ray.get_collider
-          if !col_obj.pointer.null?
-            return col_obj.as_a?(Godot::Node)
-          end
-        end
+    return nil unless alive?
+    if (ray = @interact_ray) && ray.alive?
+      ray.target_position = Vector3.new(0.0_f32, 0.0_f32, -@interact_distance)
+      if ray.is_colliding
+        return ray.get_collider?.try(&.as_a?(Godot::Node))
       end
     end
     nil
@@ -1344,11 +1326,9 @@ node SUCC < CharacterBody3D do
 
   # Returns the world-space collision point of the player's interaction raycast (or `nil`).
   def get_interact_hit_point : Vector3?
-    return nil if @pointer.null?
-    if ray = @interact_ray
-      if !ray.pointer.null? && ray.is_colliding
-        return ray.get_collision_point
-      end
+    return nil unless alive?
+    if (ray = @interact_ray) && ray.alive? && ray.is_colliding
+      return ray.get_collision_point
     end
     nil
   end
@@ -1356,56 +1336,48 @@ node SUCC < CharacterBody3D do
   # Resolves a hit collider (or its ancestor) that responds to `interact`.
   def _resolve_interactable(node : Godot::Node?) : Godot::Node?
     curr = node
-    while curr && !curr.pointer.null?
+    while curr && curr.alive?
       return curr if curr.has_method("interact")
-      curr = curr.get_parent
+      curr = curr.parent?
     end
     nil
   end
 
   def _update_interact_ray : Void
     hit_node = _resolve_interactable(get_interact_collider)
-    if active = hit_node
-      if !active.pointer.null?
-        if hit_pt = get_interact_hit_point
-          active.set_meta("last_interact_hit_pos", hit_pt)
-        end
+    if (active = hit_node) && active.alive?
+      if hit_pt = get_interact_hit_point
+        active.set_meta("last_interact_hit_pos", hit_pt)
       end
     end
-    prev = @focused_interactable
+    prev = self.focused_interactable
 
-    if prev.try(&.pointer) != hit_node.try(&.pointer)
-      if old_node = prev
-        if !old_node.pointer.null? && old_node.has_method("unfocus")
-          old_node.set_meta("last_interactor", self.pointer)
-          old_node.call("unfocus")
-        end
+    if prev.try(&.instance_id) != hit_node.try(&.instance_id)
+      if (old_node = prev) && old_node.alive? && old_node.has_method("unfocus")
+        old_node.set_meta("last_interactor", self.live_pointer)
+        old_node.call("unfocus")
       end
       @focused_interactable = hit_node
-      if new_node = hit_node
-        if !new_node.pointer.null? && new_node.has_method("focus")
-          new_node.set_meta("last_interactor", self.pointer)
-          new_node.call("focus")
-        end
+      if (new_node = hit_node) && new_node.alive? && new_node.has_method("focus")
+        new_node.set_meta("last_interactor", self.live_pointer)
+        new_node.call("focus")
       end
     end
   end
 
   # Invokes `interact` on the currently focused `Interactable` node (or stands up if currently sitting and looking at nothing).
   def trigger_interact : Bool
-    if @focused_interactable.nil? || @focused_interactable.try(&.pointer.null?)
+    if self.focused_interactable.nil?
       _update_interact_ray
     end
-    if target = @focused_interactable
-      if !target.pointer.null? && target.has_method("interact")
-        if hit_pt = get_interact_hit_point
-          target.set_meta("last_interact_hit_pos", hit_pt)
-        end
-        target.set_meta("last_interactor", self.pointer)
-        target.call("interact")
-        interacted.emit(target)
-        return true
+    if (target = self.focused_interactable) && target.alive? && target.has_method("interact")
+      if hit_pt = get_interact_hit_point
+        target.set_meta("last_interact_hit_pos", hit_pt)
       end
+      target.set_meta("last_interactor", self.live_pointer)
+      target.call("interact")
+      interacted.emit(target)
+      return true
     end
     if @is_sitting
       stand
@@ -1606,7 +1578,7 @@ node SUCC < CharacterBody3D do
   # Immediately teleports the player from `origin_node`'s local space to `target_node`'s local space,
   # preserving eye-exact 3D camera continuity, smooth horizon reorientation, and velocity vector.
   def teleport_in_relation_to(origin_node : Godot::Node3D, target_node : Godot::Node3D) : Void
-    return if @pointer.null? || origin_node.pointer.null? || target_node.pointer.null?
+    return unless alive? && origin_node.alive? && target_node.alive?
     orig_xf = origin_node.global_transform
     dest_xf = target_node.global_transform
     cfg = active_config

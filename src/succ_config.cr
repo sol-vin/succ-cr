@@ -111,7 +111,7 @@ resource SUCCConfig < Resource do
   def stand_height=(val : Float32) : Float32
     unless (@stand_height - val).abs < 0.00001_f32
       @stand_height = val
-      emit_changed if !@pointer.null?
+      emit_changed
     end
     @stand_height
   end
@@ -119,7 +119,7 @@ resource SUCCConfig < Resource do
   def crouch_height=(val : Float32) : Float32
     unless (@crouch_height - val).abs < 0.00001_f32
       @crouch_height = val
-      emit_changed if !@pointer.null?
+      emit_changed
     end
     @crouch_height
   end
@@ -127,7 +127,7 @@ resource SUCCConfig < Resource do
   def width=(val : Float32) : Float32
     unless (@width - val).abs < 0.00001_f32
       @width = val
-      emit_changed if !@pointer.null?
+      emit_changed
     end
     @width
   end
@@ -135,7 +135,7 @@ resource SUCCConfig < Resource do
   def step_height=(val : Float32) : Float32
     unless (@step_height - val).abs < 0.00001_f32
       @step_height = val
-      emit_changed if !@pointer.null?
+      emit_changed
     end
     @step_height
   end

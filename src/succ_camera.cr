@@ -138,12 +138,11 @@ node SUCCCamera < SpringArm3D do
   end
 
   def _find_camera(n : Godot::Node) : Godot::Camera3D?
-    return nil if n.pointer.null?
+    return nil unless n.alive?
     count = n.get_child_count
     i = 0_i64
     while i < count
-      child = n.get_child(i)
-      if !child.pointer.null?
+      if child = n.get_child?(i)
         if cam = child.as_a?(Godot::Camera3D)
           return cam
         end
@@ -228,15 +227,13 @@ node SUCCCamera < SpringArm3D do
   end
 
   def _apply_portal_camera_rotation : Void
-    cam = @camera
-    if cam.nil? && !@pointer.null?
+    cam = self.camera
+    if cam.nil? && alive?
       cam = _find_camera(self)
       @camera = cam
     end
-    if c = cam
-      if !c.pointer.null?
-        c.basis = SUCCCamera.quaternion_to_basis(@_portal_rot_offset)
-      end
+    if (c = cam) && c.alive?
+      c.basis = SUCCCamera.quaternion_to_basis(@_portal_rot_offset)
     end
   end
 
@@ -292,15 +289,13 @@ node SUCCCamera < SpringArm3D do
 
   # Returns the effective world-space camera transform including any active portal rotational/positional offsets.
   def effective_camera_global_transform : Transform3D
-    cam = @camera
-    if cam.nil? && !@pointer.null?
+    cam = self.camera
+    if cam.nil? && alive?
       cam = _find_camera(self)
       @camera = cam
     end
-    if c = cam
-      if !c.pointer.null?
-        return c.global_transform
-      end
+    if (c = cam) && c.alive?
+      return c.global_transform
     end
     rig_xf = global_transform
     Transform3D.new(
@@ -394,11 +389,9 @@ node SUCCCamera < SpringArm3D do
       _apply_offsets
     end
 
-    if target = @yaw_target
-      if !target.pointer.null?
-        target.rotate_y(yaw_delta.to_f64)
-        return
-      end
+    if (target = @yaw_target) && target.alive?
+      target.rotate_y(yaw_delta.to_f64)
+      return
     end
     rotate_y(yaw_delta.to_f64)
   end
